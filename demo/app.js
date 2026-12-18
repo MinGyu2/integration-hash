@@ -92,6 +92,7 @@ function normalizeExpected(raw) {
 let mode = "file";
 let file = null;
 let last = null; // { source, result, elapsedMs }
+let runSeq = 0; // only the most recent run may update the UI
 
 const ui = {
   tabs: { file: $("#tab-file"), text: $("#tab-text") },
@@ -163,11 +164,22 @@ const setSelection = (pred) => {
 };
 
 /**
- * Drops the previous result and verdict. Called whenever the input or the
- * computation options change and at the start of every run, so a result
- * (and its OK verdict) is only ever shown for the latest successful run.
+ * Drops the previous result and verdict AND abandons any run in progress.
+ * Called whenever the input or the computation options change and at the
+ * start of every run, so a result (and its OK verdict) is only ever shown for
+ * the latest successful run with the current input and options. Bumping
+ * `runSeq` makes the in-flight run ignore its own completion and progress.
  */
 function invalidateResults() {
+  const wasRunning = pending !== null;
+  ++runSeq;
+  cancelJob();
+  setBusy(false);
+  showStatus(
+    wasRunning && mode === "file"
+      ? "입력이나 옵션이 바뀌어 진행 중이던 계산을 중단했습니다. 다시 계산하려면 '해시 계산'을 누르세요."
+      : "",
+  );
   last = null;
   ui.results.hidden = true;
   ui.verdict.hidden = true;
@@ -209,8 +221,6 @@ function setBusy(busy) {
 }
 
 // ---------------------------------------------------------------- run
-
-let runSeq = 0; // only the most recent run may update the UI
 
 async function start() {
   invalidateResults();

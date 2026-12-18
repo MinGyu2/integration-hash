@@ -189,22 +189,85 @@ export async function runSelfTest({ hash, runJob, ui, setMode, setFile, start, r
     ui.expected.value = "";
   });
 
-  await test("UI: 옵션을 바꾸면 결과가 무효화됨", async () => {
+  const computeSmallFile = async (algos) => {
     setMode("file");
-    only(["md5", "sha256"]);
+    only(algos);
+    ui.xof.value = "";
     ui.status.textContent = "";
     setFile(new File([patternBytes(1000)], "small.bin"));
     await waitFor(() => ui.status.textContent.startsWith("완료"), "계산 완료");
-    assert(!ui.results.hidden, "결과 표시");
-    const cb = ui.groups.querySelector("input[value=sha1]");
-    cb.checked = true;
+    assert(!ui.results.hidden && ui.rows.children.length === algos.length, "준비 단계: 결과가 보여야 함");
+  };
+  const setXof = (v) => {
+    ui.xof.value = v;
+    ui.xof.dispatchEvent(new Event("input"));
+  };
+  const toggleAlgo = (name, checked) => {
+    const cb = ui.groups.querySelector(`input[value="${name}"]`);
+    cb.checked = checked;
     cb.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  // Keeps watching for `ms`: the abandoned run must never bring results back.
+  const staysGone = async (ms, what) => {
+    const t0 = performance.now();
+    while (performance.now() - t0 < ms) {
+      assert(resultsGone(), `${what}: 이전 계산 결과가 다시 표시됨 (${ui.meta.textContent})`);
+      assert(!ui.status.textContent.startsWith("완료"), `${what}: 상태가 '완료'로 바뀜`);
+      await new Promise((r) => setTimeout(r, 25));
+    }
+  };
+  // A file large enough to still be hashing when the options change.
+  const bigFile = () => new File([new Uint8Array(64 * 1024 * 1024)], "A-big.bin");
+
+  await test("UI: 알고리즘을 바꾸면 결과가 무효화됨", async () => {
+    await computeSmallFile(["md5", "sha256"]);
+    toggleAlgo("sha1", true);
     assert(resultsGone(), "알고리즘 변경 후 결과가 남음");
-    ui.xof.value = "8";
-    ui.xof.dispatchEvent(new Event("input"));
+  });
+
+  await test("UI: XOF 길이만 바꿔도 결과가 무효화됨", async () => {
+    await computeSmallFile(["shake128"]);
+    setXof("8");
     assert(resultsGone(), "XOF 길이 변경 후 결과가 남음");
-    ui.xof.value = "";
-    ui.xof.dispatchEvent(new Event("input"));
+    setXof("");
+  });
+
+  await test("UI: 계산 중 알고리즘 전체 해제 → 다른 파일 선택 시 이전 결과가 다시 나타나지 않음", async () => {
+    setMode("file");
+    only(["sha256"]);
+    setXof("");
+    setFile(bigFile());
+    await waitFor(() => !ui.cancel.hidden, "A 계산 시작");
+    only([]);
+    ui.groups.dispatchEvent(new Event("change"));
+    setFile(new File([enc.encode("abcd")], "B.txt")); // no algorithm selected -> does not start
+    // Core check first: A's result must never come back while B is selected.
+    await staysGone(3000, "전체 해제 후 B 선택");
+    assert(/알고리즘을 하나 이상/.test(ui.status.textContent), `상태: ${ui.status.textContent}`);
+    assert(ui.cancel.hidden && ui.progress.hidden, "중단 후에도 진행 UI가 남음");
+  });
+
+  await test("UI: 계산 중 XOF 길이 변경 시 이전 결과가 다시 나타나지 않음", async () => {
+    setMode("file");
+    only(["shake128"]);
+    setXof("");
+    setFile(bigFile());
+    await waitFor(() => !ui.cancel.hidden, "A 계산 시작");
+    setXof("8");
+    await staysGone(3000, "XOF 변경"); // core check first
+    assert(/중단했습니다/.test(ui.status.textContent), `상태: ${ui.status.textContent}`);
+    assert(ui.cancel.hidden && ui.progress.hidden, "중단 후에도 진행 UI가 남음");
+    setXof("");
+  });
+
+  await test("UI: 중단 뒤 다시 계산하면 새 옵션으로 정상 계산됨", async () => {
+    only(["shake128"]);
+    setXof("8");
+    ui.status.textContent = "";
+    setFile(new File([enc.encode("abc")], "abc.txt"));
+    await waitFor(() => ui.status.textContent.startsWith("완료"), "재계산");
+    assert(ui.rows.querySelector(".hex").textContent === "5881092dd818bf5c", "XOF 8바이트 결과");
+    setXof("");
   });
 
   await test("UI: 파일 선택기 → 드롭 → 같은 파일 재선택", async () => {
