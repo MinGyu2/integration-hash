@@ -52,6 +52,11 @@ and the line starts with `\`. The output therefore works with `sha256sum -c`. In
 a file name that is not valid UTF-8 also gets a `"file_hex"` field with its exact bytes, because
 `"file"` can only hold a lossy rendering.
 
+Lossless file names are guaranteed on **Unix** only, where names are arbitrary bytes. On other
+platforms such as Windows, a name that is not valid Unicode (for example, one with unpaired
+UTF-16 surrogates) is printed lossily, with U+FFFD in place of the invalid parts, and has no
+`"file_hex"` field. Valid Unicode names are exact everywhere.
+
 Exit codes: `0` success / `OK`; `1` `--verify` mismatch; `2` error. Errors include a missing
 or unreadable file, a directory, an unknown algorithm, an invalid `--xof-len` (for example
 `0`) and a malformed `--verify` value. All errors print a message to stderr.

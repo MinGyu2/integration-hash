@@ -23,8 +23,10 @@ pub fn render_text(out: &HashOutput) -> String {
         .collect()
 }
 
-/// Raw bytes of a file name. Lossless on Unix; elsewhere names that are not
-/// valid Unicode fall back to a lossy conversion.
+/// Bytes of a file name for `plain` output. Lossless on Unix, where names are
+/// arbitrary bytes. On other platforms (e.g. Windows) a name that is not valid
+/// Unicode, such as one with unpaired UTF-16 surrogates, is converted lossily
+/// (invalid parts become U+FFFD).
 pub fn name_bytes(name: &OsStr) -> Cow<'_, [u8]> {
     #[cfg(unix)]
     {
@@ -100,8 +102,8 @@ impl Serialize for OrderedHashes<'_> {
 #[derive(Serialize)]
 struct JsonReport<'a> {
     file: Cow<'a, str>,
-    /// Hex of the raw file-name bytes; present only when the name is not
-    /// valid UTF-8 (`file` is then a lossy rendering).
+    /// Hex of the raw file-name bytes; present only on Unix when the name is
+    /// not valid UTF-8 (`file` is then a lossy rendering).
     #[serde(skip_serializing_if = "Option::is_none")]
     file_hex: Option<String>,
     size: u64,
@@ -109,20 +111,34 @@ struct JsonReport<'a> {
 }
 
 /// Pretty-printed JSON: `{"file": ..., "size": ..., "hashes": {algo: hex, ...}}`.
-/// A non-UTF-8 file name additionally gets a lossless `"file_hex"` field.
+/// On Unix, a non-UTF-8 file name additionally gets a lossless `"file_hex"` field.
 pub fn render_json(out: &HashOutput, file: &OsStr) -> String {
     let report = JsonReport {
         file: file.to_string_lossy(),
-        file_hex: file
-            .to_str()
-            .is_none()
-            .then(|| hex::encode(name_bytes(file))),
+        file_hex: raw_name_hex(file),
         size: out.size,
         hashes: OrderedHashes(&out.digests),
     };
     let mut s = serde_json::to_string_pretty(&report).expect("JSON serialization cannot fail");
     s.push('\n');
     s
+}
+
+/// Lossless hex of a non-UTF-8 file name. Only Unix exposes the raw bytes;
+/// elsewhere `None` is returned rather than hex of a lossy conversion, which
+/// would wrongly look exact.
+fn raw_name_hex(file: &OsStr) -> Option<String> {
+    if file.to_str().is_some() {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        Some(hex::encode(name_bytes(file)))
+    }
+    #[cfg(not(unix))]
+    {
+        None
+    }
 }
 
 /// Text for `--list`.

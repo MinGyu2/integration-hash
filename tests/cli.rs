@@ -389,7 +389,7 @@ fn verify_rejects_wrong_digest_length_before_reading() {
 #[test]
 fn plain_escapes_special_file_names_like_coreutils() {
     let dir = tempfile::tempdir().unwrap();
-    let have_sha256sum = Command::new("sha256sum").arg("--version").output().is_ok();
+    let gnu_sha256sum = is_gnu_sha256sum();
     for name in ["new\nline.txt", "back\\slash.txt", "carriage\rreturn.txt"] {
         let f = temp_file(&dir, name, b"abc");
         let o = run(&["-a", "sha256", "-f", "plain", s(&f)]);
@@ -405,9 +405,12 @@ fn plain_escapes_special_file_names_like_coreutils() {
         );
         assert_eq!(stdout(&o).lines().count(), 1);
 
-        if have_sha256sum {
+        if gnu_sha256sum {
             // Byte-identical to GNU sha256sum, and accepted by `sha256sum -c`.
             let gnu = Command::new("sha256sum").arg(&f).output().unwrap();
+            if name.contains('\r') && gnu.stdout.first() != Some(&b'\\') {
+                continue; // older GNU coreutils that does not escape '\r' yet
+            }
             assert_eq!(o.stdout, gnu.stdout, "{name:?}");
             let sums = dir.path().join("SUMS");
             std::fs::write(&sums, &o.stdout).unwrap();
@@ -433,6 +436,18 @@ fn plain_escapes_special_file_names_like_coreutils() {
         out.lines()
             .all(|l| l.starts_with('\\') && l.ends_with("new\\nline.txt"))
     );
+}
+
+/// True only for GNU coreutils `sha256sum`. Other implementations (e.g.
+/// BusyBox) use different file-name escaping, so they are not compared against.
+#[cfg(unix)]
+fn is_gnu_sha256sum() -> bool {
+    Command::new("sha256sum")
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| {
+            o.status.success() && String::from_utf8_lossy(&o.stdout).contains("GNU coreutils")
+        })
 }
 
 #[cfg(unix)]
