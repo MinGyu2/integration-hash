@@ -1,0 +1,114 @@
+# integration-hash
+
+Fast, streaming, multi-algorithm cryptographic file hashing CLI in Rust.
+It computes up to 17 digests in a **single pass** over a file or standard input.
+Input is read in fixed 256 KiB chunks and is never loaded into memory whole.
+
+## Build
+
+```sh
+cargo build --release          # binary: target/release/integration-hash
+cargo test                     # unit + CLI integration tests
+cargo clippy --all-targets -- -D warnings
+cargo fmt --check
+```
+
+## Usage
+
+```text
+integration-hash [OPTIONS] <FILE>
+
+  <FILE>                     File to hash; '-' reads standard input
+  -a, --algo <ALGO>          Algorithm(s): comma-separated and/or repeatable [default: all]
+      --list                 List supported algorithms grouped by category
+      --xof-len <BYTES>      Output length for shake128, shake256, blake3 (1..=65536)
+  -f, --format <FORMAT>      text (default) | json | plain
+      --verify <EXPECTED_HEX>  Compare against one algorithm's digest; prints OK/MISMATCH
+```
+
+Examples:
+
+```sh
+integration-hash file.iso                         # all 17 algorithms, aligned table
+integration-hash -a sha256 file.iso               # sha256  <hex>
+integration-hash -a sha256,blake3 -a lsh256 file.iso
+integration-hash -a sha256 -f plain file.iso      # <hex>  file.iso  (sha256sum-style)
+integration-hash -a md5,sha1 -f plain file.iso    # md5:<hex>  file.iso / sha1:<hex>  file.iso
+integration-hash -f json file.iso                 # {"file": ..., "size": ..., "hashes": {...}}
+integration-hash -a shake256 --xof-len 128 file.iso
+cat file.iso | integration-hash -a sm3 -
+integration-hash -a sha256 --verify "$EXPECTED_SHA256" file.iso && echo verified
+```
+
+`--verify` needs exactly one algorithm, given with `-a`. The comparison ignores letter case.
+For XOF algorithms, `--xof-len` sets the length that is compared.
+
+Exit codes: `0` success / `OK`; `1` `--verify` mismatch; `2` error. Errors include a missing
+or unreadable file, a directory, an unknown algorithm, an invalid `--xof-len` (for example
+`0`) and a malformed `--verify` value. All errors print a message to stderr.
+
+## Supported algorithms
+
+| Name          | Algorithm                         | Output        | Standard                    | Implementation |
+|---------------|-----------------------------------|---------------|-----------------------------|----------------|
+| `sha256`      | SHA-256                           | 256-bit       | FIPS 180-4                  | `sha2` |
+| `sha512`      | SHA-512                           | 512-bit       | FIPS 180-4                  | `sha2` |
+| `sha3-256`    | SHA3-256                          | 256-bit       | FIPS 202                    | `sha3` |
+| `sha3-512`    | SHA3-512                          | 512-bit       | FIPS 202                    | `sha3` |
+| `shake128`    | SHAKE128 (XOF)                    | 32 B default  | FIPS 202                    | `shake` (RustCrypto) |
+| `shake256`    | SHAKE256 (XOF)                    | 64 B default  | FIPS 202                    | `shake` (RustCrypto) |
+| `blake2b`     | BLAKE2b-512                       | 512-bit       | RFC 7693                    | `blake2` |
+| `blake2s`     | BLAKE2s-256                       | 256-bit       | RFC 7693                    | `blake2` |
+| `blake3`      | BLAKE3 (hash mode, XOF)           | 32 B default  | BLAKE3 spec                 | `blake3` (official) |
+| `lsh256`      | KISA LSH-256-256                  | 256-bit       | KS X 3262                   | **pure Rust, `src/lsh.rs`** |
+| `lsh512`      | KISA LSH-512-512                  | 512-bit       | KS X 3262                   | **pure Rust, `src/lsh.rs`** |
+| `sm3`         | SM3                               | 256-bit       | GB/T 32905-2016 (OSCCA)     | `sm3` |
+| `streebog256` | Streebog-256                      | 256-bit       | GOST R 34.11-2012, RFC 6986 | `streebog` |
+| `streebog512` | Streebog-512                      | 512-bit       | GOST R 34.11-2012, RFC 6986 | `streebog` |
+| `ascon-hash`  | Ascon-Hash256                     | 256-bit       | NIST SP 800-232             | `ascon-hash` 0.4 |
+| `md5`         | MD5 **[DEPRECATED - legacy only]**   | 128-bit    | RFC 1321                    | `md-5` |
+| `sha1`        | SHA-1 **[DEPRECATED - legacy only]** | 160-bit    | FIPS 180-4                  | `sha1` |
+
+MD5 and SHA-1 are broken for collision resistance. They are included only to check
+existing legacy checksums.
+
+### Ascon variant
+
+`ascon-hash` is **Ascon-Hash256 as finalized in NIST SP 800-232** (implemented by
+`ascon-hash` 0.4). It is **not** the pre-standard Ascon-Hash v1.2 from the CAESAR/LWC
+submission, which uses a different IV and byte order and gives different digests. For
+example, the empty-input digest is `0b3be585…4d92b2`, which matches the NIST KAT.
+
+### KISA LSH
+
+crates.io has no well-established, maintained LSH crate, so LSH-256-256 and LSH-512-512
+are written in pure Rust from the KS X 3262 specification (`src/lsh.rs`): IVs, step
+constants, rotation amounts, word permutation and message expansion. The code is tested
+against 147 known-answer vectors per variant in `tests/data/`. The vectors were generated
+with the KISA reference implementation (taken from the Crypto++ test suite) and include
+messages from 0 to 65 536 bytes. The tests also check the KISA "abc" examples.
+
+## Design
+
+- `StreamHasher` trait (`update`, `finalize_hex`). Every algorithm is wrapped in it,
+  including the RustCrypto `Digest` types, XOFs, BLAKE3 and LSH.
+- Single pass: the input is read once, in 256 KiB chunks. When several algorithms are
+  selected, each hasher runs on its own thread and gets shared read-only chunks through a
+  bounded queue. Total time is about that of the slowest algorithm, and memory stays
+  around a few MiB whatever the input size.
+- Modules: `algorithm` (registry and metadata), `hasher` (trait and pipeline), `lsh`,
+  `cli` (clap derive), `output` (text/plain/json/list), `app` (execution and exit codes).
+
+## Tests
+
+- `src/test_vectors.rs` checks all 17 algorithms against empty input, `"abc"` and a
+  multi-block input of more than 256 bytes. Each vector is run one-shot, through the
+  streaming reader with irregular 1–13-byte reads, and through the parallel pipeline.
+  - Official sources: FIPS/RFC examples, the RFC 6986 Streebog examples M1/M2, the BLAKE3
+    `test_vectors.json`, the NIST Ascon-Hash256 KAT and the KISA LSH KATs.
+  - Other multi-block values are cross-checked against OpenSSL.
+  - A few values have no published vector (Streebog and Ascon on `"abc"`, Streebog on the
+    300-byte input). They are pinned as regression values and marked as such.
+- `tests/cli.rs` runs the compiled binary end to end: `--algo all`, a single algorithm,
+  repeated and comma-separated `-a`, every output format, `--xof-len`, stdin (`-`),
+  `--verify` match and mismatch with exit codes, and the error cases.
