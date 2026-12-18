@@ -168,6 +168,75 @@ export async function runSelfTest({ hash, runJob, ui, setMode, setFile, start, r
     assert(sameJson(shown, JSON.parse(hash("all", bytes)).hashes), "표시된 다이제스트 다름");
   });
 
+  const resultsGone = () =>
+    ui.results.hidden && ui.verdict.hidden && ui.rows.children.length === 0 && !ui.meta.textContent;
+
+  await test("UI: 새 계산을 취소하면 이전 결과·OK 판정이 남지 않음", async () => {
+    setMode("text");
+    ui.text.value = "abc";
+    only(["sha256"]);
+    ui.expected.value = VECTORS.sha256;
+    await runUi();
+    assert(!ui.results.hidden && ui.verdict.classList.contains("ok"), "준비 단계: OK가 보여야 함");
+    setMode("file");
+    assert(resultsGone(), "모드 전환 후 이전 결과가 남음");
+    setFile(new File([new Uint8Array(256 * 1024 * 1024)], "big.bin")); // long enough to cancel
+    assert(resultsGone(), "새 파일 선택 후 이전 결과가 남음");
+    await waitFor(() => !ui.cancel.hidden, "취소 버튼 표시");
+    ui.cancel.click();
+    await waitFor(() => ui.status.textContent === "취소했습니다.", "취소 상태");
+    assert(resultsGone(), "취소 후 이전 결과가 남음");
+    ui.expected.value = "";
+  });
+
+  await test("UI: 옵션을 바꾸면 결과가 무효화됨", async () => {
+    setMode("file");
+    only(["md5", "sha256"]);
+    ui.status.textContent = "";
+    setFile(new File([patternBytes(1000)], "small.bin"));
+    await waitFor(() => ui.status.textContent.startsWith("완료"), "계산 완료");
+    assert(!ui.results.hidden, "결과 표시");
+    const cb = ui.groups.querySelector("input[value=sha1]");
+    cb.checked = true;
+    cb.dispatchEvent(new Event("change", { bubbles: true }));
+    assert(resultsGone(), "알고리즘 변경 후 결과가 남음");
+    ui.xof.value = "8";
+    ui.xof.dispatchEvent(new Event("input"));
+    assert(resultsGone(), "XOF 길이 변경 후 결과가 남음");
+    ui.xof.value = "";
+    ui.xof.dispatchEvent(new Event("input"));
+  });
+
+  await test("UI: 파일 선택기 → 드롭 → 같은 파일 재선택", async () => {
+    setMode("file");
+    only(["sha256"]);
+    const a = new File([enc.encode("abc")], "a.txt");
+    const b = new File([enc.encode("abcd")], "b.txt");
+    const pick = async (f) => {
+      const dt = new DataTransfer();
+      dt.items.add(f);
+      ui.status.textContent = "";
+      ui.fileInput.files = dt.files;
+      ui.fileInput.dispatchEvent(new Event("change"));
+      await waitFor(() => ui.status.textContent.startsWith("완료"), `${f.name} 계산`);
+      assert(ui.fileInput.value === "", "파일 선택기 값이 초기화되지 않음");
+    };
+    const drop = async (f) => {
+      const dt = new DataTransfer();
+      dt.items.add(f);
+      ui.status.textContent = "";
+      ui.dropzone.dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true }));
+      await waitFor(() => ui.status.textContent.startsWith("완료"), `${f.name} 드롭 계산`);
+    };
+    const shownHex = () => ui.rows.querySelector("tr .hex")?.textContent;
+    await pick(a);
+    assert(ui.meta.textContent.startsWith("a.txt") && shownHex() === VECTORS.sha256, "A 결과");
+    await drop(b);
+    assert(ui.meta.textContent.startsWith("b.txt"), "B 결과");
+    await pick(a);
+    assert(ui.meta.textContent.startsWith("a.txt") && shownHex() === VECTORS.sha256, "A 재선택 결과");
+  });
+
   const total = lines.length;
   const verdict = failed ? `SELFTEST: FAIL (${failed}/${total} 실패)` : `SELFTEST: PASS (${total}/${total})`;
   log(verdict);

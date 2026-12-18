@@ -162,7 +162,21 @@ const setSelection = (pred) => {
   onOptionsChanged();
 };
 
+/**
+ * Drops the previous result and verdict. Called whenever the input or the
+ * computation options change and at the start of every run, so a result
+ * (and its OK verdict) is only ever shown for the latest successful run.
+ */
+function invalidateResults() {
+  last = null;
+  ui.results.hidden = true;
+  ui.verdict.hidden = true;
+  ui.rows.replaceChildren();
+  ui.meta.textContent = "";
+}
+
 function setMode(next) {
+  if (next !== mode) invalidateResults();
   mode = next;
   for (const m of ["file", "text"]) {
     ui.tabs[m].setAttribute("aria-selected", String(m === mode));
@@ -172,6 +186,7 @@ function setMode(next) {
 }
 
 function setFile(f) {
+  invalidateResults();
   file = f;
   ui.fileInfo.textContent = f ? `${f.name} · ${fmtBytes(f.size)}` : "";
   if (f) start();
@@ -198,6 +213,7 @@ function setBusy(busy) {
 let runSeq = 0; // only the most recent run may update the UI
 
 async function start() {
+  invalidateResults();
   const algos = selectedAlgos();
   if (!algos.length) return showStatus("알고리즘을 하나 이상 선택하세요.");
   const xof = readXofLen();
@@ -350,6 +366,7 @@ function scheduleTextRun(delay = 200) {
 }
 
 function onOptionsChanged() {
+  invalidateResults();
   if (mode === "text") scheduleTextRun();
 }
 
@@ -365,7 +382,13 @@ ui.dropzone.addEventListener("keydown", (e) => {
     ui.fileInput.click();
   }
 });
-ui.fileInput.addEventListener("change", () => setFile(ui.fileInput.files[0] ?? null));
+ui.fileInput.addEventListener("change", () => {
+  const f = ui.fileInput.files[0] ?? null;
+  // Reset so that picking the same file again (e.g. after a drag-and-drop of
+  // another file) still fires "change".
+  ui.fileInput.value = "";
+  if (f) setFile(f);
+});
 for (const ev of ["dragenter", "dragover"]) {
   ui.dropzone.addEventListener(ev, (e) => {
     e.preventDefault();
@@ -380,7 +403,10 @@ ui.dropzone.addEventListener("drop", (e) => {
   const f = e.dataTransfer?.files?.[0];
   if (f) setFile(f);
 });
-ui.text.addEventListener("input", () => scheduleTextRun());
+ui.text.addEventListener("input", () => {
+  invalidateResults();
+  scheduleTextRun();
+});
 ui.groups.addEventListener("change", onOptionsChanged);
 ui.xof.addEventListener("input", onOptionsChanged);
 ui.expected.addEventListener("input", renderVerdict);
@@ -389,8 +415,8 @@ $("#sel-none").addEventListener("click", () => setSelection(() => false));
 $("#sel-modern").addEventListener("click", () => setSelection((n) => MODERN.includes(n)));
 ui.run.addEventListener("click", start);
 ui.cancel.addEventListener("click", cancelJob);
-$("#copy-json").addEventListener("click", () => copyText(resultJson(), "JSON을 복사했습니다."));
-$("#download-json").addEventListener("click", downloadJson);
+$("#copy-json").addEventListener("click", () => last && copyText(resultJson(), "JSON을 복사했습니다."));
+$("#download-json").addEventListener("click", () => last && downloadJson());
 
 if (new URLSearchParams(location.search).has("selftest")) {
   const { runSelfTest } = await import("./selftest.js");

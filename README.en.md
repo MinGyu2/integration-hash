@@ -39,7 +39,7 @@ JSON.parse(algorithms());                                  // algorithm metadata
 ```
 
 - Results are JSON strings of the form `{"size": ..., "hashes": {...}}`, in the requested order.
-- An unknown algorithm or an invalid `xof_len` (0, or more than 65536) throws a JS exception.
+- An unknown algorithm or an invalid `xof_len` (not an integer, less than 1, or more than 65536) throws a JS exception.
 - The WASM module is single-threaded and has no file-system access; JS passes the data in.
 - Building the CLI itself for WASI (`wasm32-wasip1`) needs a toolchain with that target installed.
 
