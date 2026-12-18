@@ -276,9 +276,31 @@ pub fn resolve(selections: &[AlgoSelection]) -> Vec<Algorithm> {
     out
 }
 
+/// Parses a comma-separated selection such as `"sha256,md5"` or `"all"`.
+/// An empty or blank string selects every algorithm.
+pub fn parse_list(spec: &str) -> Result<Vec<Algorithm>, UnknownAlgorithm> {
+    let selections = spec
+        .split(',')
+        .filter(|s| !s.trim().is_empty())
+        .map(str::parse)
+        .collect::<Result<Vec<AlgoSelection>, _>>()?;
+    Ok(resolve(&selections))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parse_list_handles_commas_all_and_blank() {
+        assert_eq!(parse_list("").unwrap().len(), 17);
+        assert_eq!(parse_list(" all ").unwrap().len(), 17);
+        assert_eq!(
+            parse_list("md5, SHA256,,md5").unwrap(),
+            vec![Algorithm::Md5, Algorithm::Sha256]
+        );
+        assert!(parse_list("sha256,nope").is_err());
+    }
 
     #[test]
     fn names_round_trip() {

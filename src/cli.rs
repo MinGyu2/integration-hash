@@ -64,6 +64,11 @@ fn parse_xof_len(s: &str) -> Result<usize, String> {
         .trim()
         .parse()
         .map_err(|_| format!("'{s}' is not a valid byte count"))?;
+    validate_xof_len(n)
+}
+
+/// Checks an XOF output length (bytes): must be in `1..=MAX_XOF_LEN`.
+pub fn validate_xof_len(n: usize) -> Result<usize, String> {
     if n == 0 {
         return Err("must be at least 1 byte".to_string());
     }

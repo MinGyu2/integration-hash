@@ -438,3 +438,23 @@ fn xof_output_lengths() {
     // --xof-len does not affect fixed-length algorithms.
     assert_eq!(digest_hex(Sha256, Some(7), b"").len(), 64);
 }
+
+#[test]
+fn multi_hasher_push_api_matches_vectors() {
+    // Push-style API used by the WebAssembly bindings.
+    let msg = seq(300, 256);
+    let mut h = crate::hasher::MultiHasher::new(&Algorithm::ALL, None);
+    msg.chunks(37).for_each(|c| h.update(c));
+    let out = h.finalize();
+    assert_eq!(out.size, 300);
+    for (algo, hex) in &out.digests {
+        assert_eq!(hex, &digest_hex(*algo, None, &msg), "{algo}");
+    }
+    let json: serde_json::Value =
+        serde_json::from_str(&crate::output::render_json_digests(&out)).unwrap();
+    assert_eq!(json["size"], 300);
+    assert_eq!(json["hashes"].as_object().unwrap().len(), 17);
+    let algos: serde_json::Value =
+        serde_json::from_str(&crate::output::render_algorithms_json()).unwrap();
+    assert_eq!(algos.as_array().unwrap().len(), 17);
+}

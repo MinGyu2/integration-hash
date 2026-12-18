@@ -87,7 +87,7 @@ pub fn render_plain(out: &HashOutput, file: &OsStr) -> Vec<u8> {
 }
 
 /// Serializes `(algo, hex)` pairs as a JSON object, preserving order.
-struct OrderedHashes<'a>(&'a [(Algorithm, String)]);
+pub(crate) struct OrderedHashes<'a>(pub(crate) &'a [(Algorithm, String)]);
 
 impl Serialize for OrderedHashes<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -139,6 +139,38 @@ fn raw_name_hex(file: &OsStr) -> Option<String> {
     {
         None
     }
+}
+
+/// Compact JSON without a file name: `{"size": ..., "hashes": {algo: hex, ...}}`.
+pub fn render_json_digests(out: &HashOutput) -> String {
+    #[derive(Serialize)]
+    struct Report<'a> {
+        size: u64,
+        hashes: OrderedHashes<'a>,
+    }
+    serde_json::to_string(&Report {
+        size: out.size,
+        hashes: OrderedHashes(&out.digests),
+    })
+    .expect("JSON serialization cannot fail")
+}
+
+/// JSON array describing every algorithm (name, category, bits, flags).
+pub fn render_algorithms_json() -> String {
+    let list: Vec<serde_json::Value> = Algorithm::ALL
+        .iter()
+        .map(|a| {
+            serde_json::json!({
+                "name": a.name(),
+                "description": a.description(),
+                "category": a.category().title(),
+                "bits": a.default_output_len() * 8,
+                "xof": a.is_xof(),
+                "deprecated": a.is_deprecated(),
+            })
+        })
+        .collect();
+    serde_json::to_string(&list).expect("JSON serialization cannot fail")
 }
 
 /// Text for `--list`.

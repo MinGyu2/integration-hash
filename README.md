@@ -15,6 +15,34 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 ```
 
+## WebAssembly
+
+`wasm-pack`으로 브라우저와 Node.js에서 쓸 수 있는 WebAssembly 모듈을 빌드할 수 있습니다.
+
+```sh
+wasm-pack build --release --target web      # 결과물: pkg/ (integration_hash.js, .wasm, .d.ts)
+# 번들러용은 --target bundler, Node.js(CommonJS)용은 --target nodejs
+```
+
+```js
+import init, { MultiHasher, hash, algorithms } from "./pkg/integration_hash.js";
+await init();
+
+// 스트리밍: 큰 파일도 청크 단위로 넣으면 메모리를 적게 씁니다.
+const h = new MultiHasher("sha256,lsh256", undefined);   // "all" 또는 ""는 전체
+for await (const chunk of file.stream()) h.update(chunk);
+const { size, hashes } = JSON.parse(h.finalize());        // finalize 후 객체는 소멸
+
+// 한 번에: 세 번째 인자는 XOF 출력 길이(바이트, 선택)
+JSON.parse(hash("shake256", new TextEncoder().encode("abc"), 32));
+JSON.parse(algorithms());                                  // 알고리즘 메타데이터 목록
+```
+
+- 결과는 `{"size": ..., "hashes": {...}}` 형태의 JSON 문자열이며, 알고리즘 순서를 유지합니다.
+- 알 수 없는 알고리즘이나 잘못된 `xof_len`(0 또는 65536 초과)은 JS 예외로 던집니다.
+- WASM 모듈은 단일 스레드로 동작하며, 파일 시스템에는 접근하지 않습니다. 데이터는 JS에서 넘겨줍니다.
+- CLI 자체를 WASI(`wasm32-wasip1`)로 빌드하려면 해당 타깃이 설치된 툴체인이 필요합니다.
+
 ## 사용법
 
 ```text

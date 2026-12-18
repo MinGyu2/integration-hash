@@ -227,6 +227,43 @@ pub fn hash_reader<R: Read>(
     })
 }
 
+/// Push-style hasher for several algorithms at once, for callers that receive
+/// input in chunks themselves (e.g. the WebAssembly bindings). Single-threaded.
+pub struct MultiHasher {
+    hashers: Vec<(Algorithm, Box<dyn StreamHasher>)>,
+    size: u64,
+}
+
+impl MultiHasher {
+    /// `xof_len` must already be validated (non-zero).
+    pub fn new(algos: &[Algorithm], xof_len: Option<usize>) -> Self {
+        Self {
+            hashers: algos.iter().map(|&a| (a, new_hasher(a, xof_len))).collect(),
+            size: 0,
+        }
+    }
+
+    /// Feeds the next chunk to every hasher.
+    pub fn update(&mut self, data: &[u8]) {
+        self.size += data.len() as u64;
+        for (_, h) in &mut self.hashers {
+            h.update(data);
+        }
+    }
+
+    /// Finishes all hashers, in the order they were requested.
+    pub fn finalize(self) -> HashOutput {
+        HashOutput {
+            size: self.size,
+            digests: self
+                .hashers
+                .into_iter()
+                .map(|(a, h)| (a, h.finalize_hex()))
+                .collect(),
+        }
+    }
+}
+
 /// Convenience helper: hashes an in-memory buffer with one algorithm.
 pub fn digest_hex(algo: Algorithm, xof_len: Option<usize>, data: &[u8]) -> String {
     let mut h = new_hasher(algo, xof_len);

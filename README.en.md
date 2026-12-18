@@ -15,6 +15,34 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 ```
 
+## WebAssembly
+
+The hashing core can be built with `wasm-pack` as a WebAssembly module for browsers and Node.js.
+
+```sh
+wasm-pack build --release --target web      # output: pkg/ (integration_hash.js, .wasm, .d.ts)
+# use --target bundler for bundlers, --target nodejs for Node.js (CommonJS)
+```
+
+```js
+import init, { MultiHasher, hash, algorithms } from "./pkg/integration_hash.js";
+await init();
+
+// Streaming: feed large files chunk by chunk to keep memory low.
+const h = new MultiHasher("sha256,lsh256", undefined);   // "all" or "" selects every algorithm
+for await (const chunk of file.stream()) h.update(chunk);
+const { size, hashes } = JSON.parse(h.finalize());        // finalize consumes the object
+
+// One-shot: the third argument is the optional XOF output length in bytes
+JSON.parse(hash("shake256", new TextEncoder().encode("abc"), 32));
+JSON.parse(algorithms());                                  // algorithm metadata list
+```
+
+- Results are JSON strings of the form `{"size": ..., "hashes": {...}}`, in the requested order.
+- An unknown algorithm or an invalid `xof_len` (0, or more than 65536) throws a JS exception.
+- The WASM module is single-threaded and has no file-system access; JS passes the data in.
+- Building the CLI itself for WASI (`wasm32-wasip1`) needs a toolchain with that target installed.
+
 ## Usage
 
 ```text
