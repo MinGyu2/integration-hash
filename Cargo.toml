@@ -3,6 +3,7 @@ name = "integration-hash"
 version = "0.1.0"
 edition = "2024"
 description = "Fast streaming multi-algorithm cryptographic file hashing CLI (SHA-2, SHA-3, BLAKE2/3, LSH, SM3, Streebog, Ascon, MD5, SHA-1)"
+license = "MIT OR Apache-2.0"
 
 [dependencies]
 anyhow = "1"

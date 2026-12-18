@@ -112,3 +112,16 @@ messages from 0 to 65 536 bytes. The tests also check the KISA "abc" examples.
 - `tests/cli.rs` runs the compiled binary end to end: `--algo all`, a single algorithm,
   repeated and comma-separated `-a`, every output format, `--xof-len`, stdin (`-`),
   `--verify` match and mismatch with exit codes, and the error cases.
+
+## License
+
+Licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE) or <https://www.apache.org/licenses/LICENSE-2.0>)
+- MIT license ([LICENSE-MIT](LICENSE-MIT) or <https://opensource.org/licenses/MIT>)
+
+at your option.
+
+The LSH known-answer vectors in `tests/data/` come from the Crypto++ test suite (public domain / Boost Software License 1.0).
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in this work by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
