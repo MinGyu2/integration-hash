@@ -43,6 +43,23 @@ JSON.parse(algorithms());                                  // algorithm metadata
 - The WASM module is single-threaded and has no file-system access; JS passes the data in.
 - Building the CLI itself for WASI (`wasm32-wasip1`) needs a toolchain with that target installed.
 
+### Browser demo
+
+`demo/` contains a demo page that needs no build tooling. It hashes a file (drag and drop) or
+text, with algorithm selection, XOF length, digest verification, progress and throughput,
+copy buttons and JSON download. Hashing runs in a Web Worker, so large files do not freeze the
+page, and no data leaves the browser.
+
+```sh
+wasm-pack build --release --target web     # creates pkg/ (the demo loads ../pkg/)
+python3 -m http.server 8000                # run from the repository root
+# then open http://localhost:8000/demo/
+```
+
+The page uses ES modules and a Worker, so it must be served over HTTP; opening it via
+`file://` does not work. Opening `http://localhost:8000/demo/?selftest` runs an in-browser
+self-test and shows `SELFTEST: PASS` or `FAIL` on the page.
+
 ## Usage
 
 ```text

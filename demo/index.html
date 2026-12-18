@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>integration-hash · WebAssembly 데모</title>
+  <style>
+    :root {
+      --bg: #f6f7f9; --card: #ffffff; --fg: #1d2129; --muted: #5f6673; --line: #dde1e7;
+      --accent: #2557d6; --accent-fg: #ffffff; --ok: #137a3a; --ok-bg: #e6f4ea;
+      --bad: #b3261e; --bad-bg: #fce8e6; --warn: #8a5a00; --warn-bg: #fdf3dc;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #14161a; --card: #1c1f25; --fg: #e6e8eb; --muted: #9aa1ad; --line: #2e333b;
+        --accent: #7aa2ff; --accent-fg: #0d1117; --ok: #6fd391; --ok-bg: #16301f;
+        --bad: #ff8a80; --bad-bg: #3a1a18; --warn: #f0c060; --warn-bg: #332a14;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: var(--bg); color: var(--fg);
+      font: 15px/1.5 system-ui, -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+    }
+    main { max-width: 980px; margin: 0 auto; padding: 28px 20px 48px; }
+    header h1 { margin: 0 0 4px; font-size: 1.6rem; }
+    header p { margin: 0 0 20px; color: var(--muted); }
+    .card {
+      background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+      padding: 18px 20px; margin-bottom: 16px;
+    }
+    .card h2 { margin: 0 0 12px; font-size: 1.05rem; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    .tabs { display: flex; gap: 6px; margin-bottom: 12px; }
+    button, .tab {
+      font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--fg);
+      border-radius: 7px; padding: 6px 12px; cursor: pointer;
+    }
+    button:hover, .tab:hover { border-color: var(--accent); }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    .tab[aria-selected="true"] { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+    button.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); font-weight: 600; padding: 8px 18px; }
+    #dropzone {
+      border: 2px dashed var(--line); border-radius: 10px; padding: 28px 16px; text-align: center;
+      color: var(--muted); cursor: pointer; transition: border-color .15s, background .15s;
+    }
+    #dropzone.over { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+    #dropzone strong { color: var(--fg); }
+    textarea, input[type="text"], input[type="number"] {
+      font: inherit; width: 100%; color: var(--fg); background: var(--bg);
+      border: 1px solid var(--line); border-radius: 7px; padding: 8px 10px;
+    }
+    textarea { min-height: 110px; resize: vertical; font-family: var(--mono); }
+    input.mono { font-family: var(--mono); }
+    .hint { color: var(--muted); font-size: .88rem; margin: 6px 0 0; }
+    .groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px 22px; }
+    .group h3 { margin: 0 0 6px; font-size: .85rem; color: var(--muted); font-weight: 600; }
+    .algo { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
+    .algo code { font-family: var(--mono); }
+    .badge { font-size: .72rem; border-radius: 4px; padding: 1px 6px; border: 1px solid currentColor; }
+    .badge.dep { color: var(--bad); }
+    .badge.xof { color: var(--accent); }
+    .opts { display: grid; grid-template-columns: 180px 1fr; gap: 10px 14px; align-items: center; margin-top: 14px; }
+    @media (max-width: 640px) { .opts { grid-template-columns: 1fr; } }
+    progress { width: 100%; height: 10px; accent-color: var(--accent); }
+    #status { color: var(--muted); font-variant-numeric: tabular-nums; min-height: 1.5em; }
+    .banner { border-radius: 8px; padding: 10px 14px; font-weight: 600; margin-bottom: 12px; }
+    .banner.ok { background: var(--ok-bg); color: var(--ok); }
+    .banner.bad { background: var(--bad-bg); color: var(--bad); }
+    .banner.warn { background: var(--warn-bg); color: var(--warn); }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { font-size: .85rem; color: var(--muted); font-weight: 600; }
+    td.name { white-space: nowrap; font-family: var(--mono); }
+    td.hex { font-family: var(--mono); word-break: break-all; }
+    tr.match td { background: var(--ok-bg); }
+    td.act { width: 1%; white-space: nowrap; }
+    .meta { color: var(--muted); margin: 0 0 10px; font-variant-numeric: tabular-nums; }
+    footer { color: var(--muted); font-size: .85rem; margin-top: 24px; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>integration-hash</h1>
+    <p>17개 암호학적 해시 알고리즘을 브라우저에서 계산하는 WebAssembly 데모입니다. 파일은 서버로 전송되지 않고 이 기기 안에서만 처리됩니다.</p>
+  </header>
+
+  <section class="card" aria-labelledby="input-h">
+    <h2 id="input-h">입력</h2>
+    <div class="tabs" role="tablist">
+      <button class="tab" role="tab" id="tab-file" aria-selected="true" aria-controls="panel-file">파일</button>
+      <button class="tab" role="tab" id="tab-text" aria-selected="false" aria-controls="panel-text">텍스트</button>
+    </div>
+    <div id="panel-file" role="tabpanel" aria-labelledby="tab-file">
+      <div id="dropzone" tabindex="0">
+        <div id="drop-label"><strong>파일을 끌어다 놓거나</strong> 클릭해서 선택하세요</div>
+        <div id="file-info" class="hint"></div>
+      </div>
+      <input type="file" id="file-input" hidden>
+    </div>
+    <div id="panel-text" role="tabpanel" aria-labelledby="tab-text" hidden>
+      <textarea id="text-input" spellcheck="false" placeholder="해시할 텍스트를 입력하세요 (UTF-8로 인코딩, 입력하는 동안 자동 계산)">abc</textarea>
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="algo-h">
+    <h2 id="algo-h">알고리즘</h2>
+    <div class="row" style="margin-bottom:12px">
+      <button id="sel-all">전체 선택</button>
+      <button id="sel-none">전체 해제</button>
+      <button id="sel-modern">권장 (SHA-256 · SHA3-256 · BLAKE3)</button>
+    </div>
+    <div id="groups" class="groups"></div>
+    <div class="opts">
+      <label for="xof-len">XOF 출력 길이 (바이트)</label>
+      <div>
+        <input type="number" id="xof-len" min="1" max="65536" placeholder="기본값 (shake128: 32, shake256: 64, blake3: 32)">
+        <p class="hint">shake128, shake256, blake3에만 적용됩니다.</p>
+      </div>
+      <label for="expected">검증할 해시 (선택)</label>
+      <div>
+        <input type="text" id="expected" class="mono" spellcheck="false" autocomplete="off" placeholder="기댓값 16진수 — 대소문자 구분 없음">
+        <p class="hint">알고리즘을 하나만 고르면 OK/MISMATCH로 판정하고, 여러 개면 일치하는 행을 표시합니다.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="row" style="margin-bottom:10px">
+      <button id="run" class="primary">해시 계산</button>
+      <button id="cancel" hidden>취소</button>
+    </div>
+    <progress id="progress" value="0" max="1" hidden></progress>
+    <div id="status" role="status" aria-live="polite"></div>
+  </section>
+
+  <section class="card" id="results" hidden aria-labelledby="res-h">
+    <h2 id="res-h">결과</h2>
+    <div id="verdict" class="banner" hidden></div>
+    <p id="meta" class="meta"></p>
+    <table>
+      <thead><tr><th>알고리즘</th><th>다이제스트</th><th></th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div class="row" style="margin-top:12px">
+      <button id="copy-json">JSON 복사</button>
+      <button id="download-json">JSON 다운로드</button>
+    </div>
+  </section>
+
+  <section class="card" id="selftest-card" hidden>
+    <h2>자체 테스트</h2>
+    <pre id="selftest"></pre>
+  </section>
+
+  <footer>
+    MD5와 SHA-1은 충돌 저항성이 깨진 알고리즘으로, 기존 체크섬 확인 용도로만 쓰세요.
+    Ascon은 NIST SP 800-232의 Ascon-Hash256입니다.
+  </footer>
+</main>
+<script type="module" src="./app.js"></script>
+</body>
+</html>

@@ -43,6 +43,23 @@ JSON.parse(algorithms());                                  // 알고리즘 메�
 - WASM 모듈은 단일 스레드로 동작하며, 파일 시스템에는 접근하지 않습니다. 데이터는 JS에서 넘겨줍니다.
 - CLI 자체를 WASI(`wasm32-wasip1`)로 빌드하려면 해당 타깃이 설치된 툴체인이 필요합니다.
 
+### 브라우저 데모
+
+`demo/`에 빌드 도구 없이 바로 쓰는 데모 페이지가 있습니다. 파일(끌어다 놓기)이나 텍스트를
+해시하고, 알고리즘 선택, XOF 길이, 해시 검증, 진행률·처리 속도 표시, 결과 복사와 JSON
+다운로드를 지원합니다. 계산은 Web Worker에서 하므로 큰 파일도 화면이 멈추지 않고, 데이터는
+서버로 전송되지 않습니다.
+
+```sh
+wasm-pack build --release --target web     # pkg/ 생성 (데모가 ../pkg/를 불러옴)
+python3 -m http.server 8000                # 저장소 루트에서 실행
+# 브라우저에서 http://localhost:8000/demo/ 열기
+```
+
+ES 모듈과 Worker를 쓰기 때문에 `file://`로 직접 열면 동작하지 않으니 HTTP로 띄워야 합니다.
+`http://localhost:8000/demo/?selftest`로 열면 브라우저 안에서 자체 테스트를 실행하고
+결과(`SELFTEST: PASS`/`FAIL`)를 페이지에 표시합니다.
+
 ## 사용법
 
 ```text
