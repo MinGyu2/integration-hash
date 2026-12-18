@@ -41,7 +41,16 @@ integration-hash -a sha256 --verify "$EXPECTED_SHA256" file.iso && echo verified
 ```
 
 `--verify` needs exactly one algorithm, given with `-a`. The comparison ignores letter case.
-For XOF algorithms, `--xof-len` sets the length that is compared.
+The expected value must have exactly that algorithm's digest length (for XOF algorithms, the
+length set by `--xof-len`). A wrong length is an input error (exit 2), reported before the
+file is read. `--list` cannot be combined with a file or any other option, so it never hides
+a verification.
+
+File names in `plain` output are written as raw bytes, escaped the way GNU coreutils does it:
+if a name contains `\`, a newline or a carriage return, these become `\\`, `\n` and `\r`,
+and the line starts with `\`. The output therefore works with `sha256sum -c`. In `json` output,
+a file name that is not valid UTF-8 also gets a `"file_hex"` field with its exact bytes, because
+`"file"` can only hold a lossy rendering.
 
 Exit codes: `0` success / `OK`; `1` `--verify` mismatch; `2` error. Errors include a missing
 or unreadable file, a directory, an unknown algorithm, an invalid `--xof-len` (for example

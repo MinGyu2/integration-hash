@@ -333,3 +333,154 @@ fn empty_file_all_algorithms() {
         "0b3be5850f2f6b98caf29f8fdea89b64a1fa70aa249b8f839bd53baa304d92b2"
     );
 }
+
+#[test]
+fn list_conflicts_with_hashing_options() {
+    let zeros = "0".repeat(64);
+    for args in [
+        vec![
+            "--list",
+            "-a",
+            "sha256",
+            "--verify",
+            &zeros,
+            "/nonexistent/missing",
+        ],
+        vec!["--list", "--verify", &zeros],
+        vec!["--list", "Cargo.toml"],
+        vec!["--list", "-f", "json"],
+    ] {
+        let o = run(&args);
+        assert_eq!(o.status.code(), Some(2), "{args:?}");
+        assert!(stderr(&o).contains("cannot be used with"), "{}", stderr(&o));
+        assert!(o.stdout.is_empty());
+    }
+}
+
+#[test]
+fn verify_rejects_wrong_digest_length_before_reading() {
+    // Checked before the file is opened: a missing file still reports the length error.
+    let o = run(&["-a", "sha256", "--verify", "00", "/nonexistent/missing"]);
+    assert_eq!(o.status.code(), Some(2));
+    let err = stderr(&o);
+    assert!(err.contains("2 hex digits") && err.contains("64"), "{err}");
+    assert!(o.stdout.is_empty(), "must not print MISMATCH");
+
+    // XOF: the expected length follows --xof-len.
+    let dir = tempfile::tempdir().unwrap();
+    let f = temp_file(&dir, "abc.txt", b"abc");
+    let full = "0".repeat(64);
+    let o = run(&[
+        "-a",
+        "shake128",
+        "--xof-len",
+        "16",
+        "--verify",
+        &full,
+        s(&f),
+    ]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(stderr(&o).contains("--xof-len"), "{}", stderr(&o));
+    let o = run(&["-a", "md5", "--verify", SHA256_ABC, s(&f)]);
+    assert_eq!(o.status.code(), Some(2));
+}
+
+#[cfg(unix)]
+#[test]
+fn plain_escapes_special_file_names_like_coreutils() {
+    let dir = tempfile::tempdir().unwrap();
+    let have_sha256sum = Command::new("sha256sum").arg("--version").output().is_ok();
+    for name in ["new\nline.txt", "back\\slash.txt", "carriage\rreturn.txt"] {
+        let f = temp_file(&dir, name, b"abc");
+        let o = run(&["-a", "sha256", "-f", "plain", s(&f)]);
+        assert!(o.status.success());
+        let escaped = s(&f)
+            .replace('\\', "\\\\")
+            .replace('\n', "\\n")
+            .replace('\r', "\\r");
+        assert_eq!(
+            stdout(&o),
+            format!("\\{SHA256_ABC}  {escaped}\n"),
+            "{name:?}"
+        );
+        assert_eq!(stdout(&o).lines().count(), 1);
+
+        if have_sha256sum {
+            // Byte-identical to GNU sha256sum, and accepted by `sha256sum -c`.
+            let gnu = Command::new("sha256sum").arg(&f).output().unwrap();
+            assert_eq!(o.stdout, gnu.stdout, "{name:?}");
+            let sums = dir.path().join("SUMS");
+            std::fs::write(&sums, &o.stdout).unwrap();
+            let check = Command::new("sha256sum")
+                .arg("-c")
+                .arg(&sums)
+                .output()
+                .unwrap();
+            assert!(
+                check.status.success(),
+                "{}",
+                String::from_utf8_lossy(&check.stderr)
+            );
+        }
+    }
+
+    // Multi-algorithm lines are prefixed too.
+    let f = dir.path().join("new\nline.txt");
+    let o = run(&["-a", "sha256,md5", "-f", "plain", s(&f)]);
+    let out = stdout(&o);
+    assert_eq!(out.lines().count(), 2);
+    assert!(
+        out.lines()
+            .all(|l| l.starts_with('\\') && l.ends_with("new\\nline.txt"))
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn non_utf8_file_names_are_preserved() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let dir = tempfile::tempdir().unwrap();
+    let mut hexes = Vec::new();
+    for byte in [0xffu8, 0xfe] {
+        let path = dir.path().join(OsStr::from_bytes(&[byte]));
+        if std::fs::write(&path, b"abc").is_err() {
+            return; // filesystem rejects non-UTF-8 names
+        }
+        let p = path.as_os_str();
+
+        let o = bin()
+            .args(["-a", "sha256", "-f", "plain"])
+            .arg(p)
+            .output()
+            .unwrap();
+        assert!(o.status.success());
+        let mut expected = format!("{SHA256_ABC}  ").into_bytes();
+        expected.extend_from_slice(p.as_bytes());
+        expected.push(b'\n');
+        assert_eq!(o.stdout, expected, "plain output must keep raw bytes");
+
+        let o = bin()
+            .args(["-a", "sha256", "-f", "json"])
+            .arg(p)
+            .output()
+            .unwrap();
+        assert!(o.status.success());
+        let v: serde_json::Value = serde_json::from_str(&stdout(&o)).unwrap();
+        let file_hex = v["file_hex"].as_str().expect("file_hex for non-UTF-8 name");
+        assert_eq!(hex_decode(file_hex), p.as_bytes());
+        hexes.push(file_hex.to_string());
+    }
+    assert_ne!(
+        hexes[0], hexes[1],
+        "distinct names must stay distinguishable"
+    );
+}
+
+#[cfg(unix)]
+fn hex_decode(s: &str) -> Vec<u8> {
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+        .collect()
+}

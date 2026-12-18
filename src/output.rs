@@ -1,5 +1,8 @@
 //! Rendering of results in the supported output formats.
 
+use std::borrow::Cow;
+use std::ffi::OsStr;
+
 use serde::Serialize;
 use serde::ser::SerializeMap;
 
@@ -20,15 +23,65 @@ pub fn render_text(out: &HashOutput) -> String {
         .collect()
 }
 
-/// coreutils-style `<hex>  <file>`, or `<algo>:<hex>  <file>` for several algorithms.
-pub fn render_plain(out: &HashOutput, file: &str) -> String {
-    if let [(_, hex)] = out.digests.as_slice() {
-        return format!("{hex}  {file}\n");
+/// Raw bytes of a file name. Lossless on Unix; elsewhere names that are not
+/// valid Unicode fall back to a lossy conversion.
+pub fn name_bytes(name: &OsStr) -> Cow<'_, [u8]> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        Cow::Borrowed(name.as_bytes())
     }
-    out.digests
-        .iter()
-        .map(|(a, hex)| format!("{}:{hex}  {file}\n", a.name()))
-        .collect()
+    #[cfg(not(unix))]
+    {
+        match name.to_string_lossy() {
+            Cow::Borrowed(s) => Cow::Borrowed(s.as_bytes()),
+            Cow::Owned(s) => Cow::Owned(s.into_bytes()),
+        }
+    }
+}
+
+/// GNU coreutils checksum-file escaping: if the name contains a backslash,
+/// newline or carriage return, those are written as `\\`, `\n`, `\r` and the
+/// whole line is prefixed with a backslash (so `sha256sum -c` can parse it).
+/// All other bytes, including non-UTF-8 ones, are kept verbatim.
+/// Returns `(line_needs_backslash_prefix, escaped_name)`.
+pub fn escape_name(raw: &[u8]) -> (bool, Cow<'_, [u8]>) {
+    if !raw.iter().any(|b| matches!(b, b'\\' | b'\n' | b'\r')) {
+        return (false, Cow::Borrowed(raw));
+    }
+    let mut out = Vec::with_capacity(raw.len() + 8);
+    for &b in raw {
+        match b {
+            b'\\' => out.extend_from_slice(b"\\\\"),
+            b'\n' => out.extend_from_slice(b"\\n"),
+            b'\r' => out.extend_from_slice(b"\\r"),
+            _ => out.push(b),
+        }
+    }
+    (true, Cow::Owned(out))
+}
+
+/// coreutils-style `<hex>  <file>`, or `<algo>:<hex>  <file>` for several
+/// algorithms. The file name is written as raw bytes, escaped like GNU coreutils.
+pub fn render_plain(out: &HashOutput, file: &OsStr) -> Vec<u8> {
+    let raw = name_bytes(file);
+    let (prefixed, name) = escape_name(&raw);
+    let single = out.digests.len() == 1;
+    let mut buf = Vec::new();
+    for (algo, hex) in &out.digests {
+        if prefixed {
+            buf.push(b'\\');
+        }
+        if !single {
+            buf.extend_from_slice(algo.name().as_bytes());
+            buf.push(b':');
+        }
+        buf.extend_from_slice(hex.as_bytes());
+        buf.extend_from_slice(b"  ");
+        buf.extend_from_slice(&name);
+        buf.push(b'\n');
+    }
+    buf
 }
 
 /// Serializes `(algo, hex)` pairs as a JSON object, preserving order.
@@ -46,15 +99,24 @@ impl Serialize for OrderedHashes<'_> {
 
 #[derive(Serialize)]
 struct JsonReport<'a> {
-    file: &'a str,
+    file: Cow<'a, str>,
+    /// Hex of the raw file-name bytes; present only when the name is not
+    /// valid UTF-8 (`file` is then a lossy rendering).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file_hex: Option<String>,
     size: u64,
     hashes: OrderedHashes<'a>,
 }
 
 /// Pretty-printed JSON: `{"file": ..., "size": ..., "hashes": {algo: hex, ...}}`.
-pub fn render_json(out: &HashOutput, file: &str) -> String {
+/// A non-UTF-8 file name additionally gets a lossless `"file_hex"` field.
+pub fn render_json(out: &HashOutput, file: &OsStr) -> String {
     let report = JsonReport {
-        file,
+        file: file.to_string_lossy(),
+        file_hex: file
+            .to_str()
+            .is_none()
+            .then(|| hex::encode(name_bytes(file))),
         size: out.size,
         hashes: OrderedHashes(&out.digests),
     };
@@ -113,16 +175,56 @@ mod tests {
     fn plain_single_and_multi() {
         let mut one = sample();
         one.digests.truncate(1);
-        assert_eq!(render_plain(&one, "f.txt"), "aa  f.txt\n");
+        assert_eq!(render_plain(&one, OsStr::new("f.txt")), b"aa  f.txt\n");
         assert_eq!(
-            render_plain(&sample(), "f.txt"),
-            "sha256:aa  f.txt\nstreebog512:bb  f.txt\n"
+            render_plain(&sample(), OsStr::new("f.txt")),
+            b"sha256:aa  f.txt\nstreebog512:bb  f.txt\n"
         );
     }
 
     #[test]
+    fn plain_escapes_like_gnu_coreutils() {
+        assert_eq!(
+            escape_name(b"plain name"),
+            (false, Cow::Borrowed(&b"plain name"[..]))
+        );
+        assert_eq!(escape_name(b"a\nb").1.as_ref(), b"a\\nb");
+        assert_eq!(escape_name(b"c\\d").1.as_ref(), b"c\\\\d");
+        assert_eq!(escape_name(b"e\rf").1.as_ref(), b"e\\rf");
+
+        let mut one = sample();
+        one.digests.truncate(1);
+        assert_eq!(render_plain(&one, OsStr::new("a\nb")), b"\\aa  a\\nb\n");
+        assert_eq!(
+            render_plain(&sample(), OsStr::new("x\\y")),
+            b"\\sha256:aa  x\\\\y\n\\streebog512:bb  x\\\\y\n"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_utf8_names_are_preserved() {
+        use std::os::unix::ffi::OsStrExt;
+        let mut one = sample();
+        one.digests.truncate(1);
+        let ff = OsStr::from_bytes(b"\xff");
+        let fe = OsStr::from_bytes(b"\xfe");
+        assert_eq!(render_plain(&one, ff), b"aa  \xff\n");
+
+        let a: serde_json::Value = serde_json::from_str(&render_json(&one, ff)).unwrap();
+        let b: serde_json::Value = serde_json::from_str(&render_json(&one, fe)).unwrap();
+        assert_eq!(a["file_hex"], "ff");
+        assert_eq!(b["file_hex"], "fe");
+        assert_ne!(a, b);
+
+        let utf8: serde_json::Value =
+            serde_json::from_str(&render_json(&one, OsStr::new("f.txt"))).unwrap();
+        assert!(utf8.get("file_hex").is_none());
+    }
+
+    #[test]
     fn json_preserves_order() {
-        let v = render_json(&sample(), "f.txt");
+        let v = render_json(&sample(), OsStr::new("f.txt"));
         assert!(v.find("sha256").unwrap() < v.find("streebog512").unwrap());
         let parsed: serde_json::Value = serde_json::from_str(&v).unwrap();
         assert_eq!(parsed["size"], 3);

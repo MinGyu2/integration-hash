@@ -42,7 +42,7 @@ pub struct Cli {
     pub algo: Vec<AlgoSelection>,
 
     /// List supported algorithms grouped by category, then exit.
-    #[arg(long)]
+    #[arg(long, conflicts_with_all = ["file", "algo", "xof_len", "format", "verify"])]
     pub list: bool,
 
     /// Output length in bytes for XOF algorithms (shake128, shake256, blake3).
